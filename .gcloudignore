@@ -1,0 +1,14 @@
+# What NOT to upload when deploying to GCP.
+# Unlike .gitignore, the built output (dist/, web/dist/) IS uploaded: that's what runs.
+.git/
+.github/
+node_modules/
+tests/
+specs/
+test-results/
+playwright-report/
+blob-report/
+.playwright-mcp/
+.claude/
+.mcp.json
+*.log

@@ -1,0 +1,325 @@
+openapi: 3.0.3
+info:
+  title: Small Resto Scheduling API
+  version: 0.1.0
+  description: |
+    Scheduling and payroll API for restaurants.
+
+    Business rules (all times are evaluated in the restaurant's time zone, America/Montreal):
+    - A week runs from Monday 00:00 to the next Monday 00:00, local time.
+    - A shift belongs to the week in which it starts.
+    - Hours are real elapsed time (end - start). A shift across a daylight-saving change
+      is paid for the hours actually worked.
+    - Overtime: hours above 40 in one week.
+    - The same employee cannot have two overlapping shifts. Back-to-back shifts
+      (one ends exactly when the next starts) are allowed.
+    - A shift lasts at most 16 hours.
+
+    Every response includes the header `x-app-version` with the build version.
+servers:
+  - url: http://localhost:8080
+    description: Local
+tags:
+  - name: system
+  - name: test-data
+  - name: restaurants
+  - name: shifts
+  - name: payroll
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: Service health and build information
+      responses:
+        '200':
+          description: Service is up
+          headers:
+            x-app-version:
+              $ref: '#/components/headers/AppVersion'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /api/test/restaurants:
+    post:
+      tags: [test-data]
+      summary: Create a freshly seeded restaurant (test environments only)
+      description: |
+        Creates a new restaurant with its own copy of the seed data and returns its id.
+        Each call returns a different id, so tests that use it never share data.
+        Returns 404 when the service runs with APP_ENV=prod.
+
+        Seed data in every new restaurant:
+        - Employees: emp-emilie (Émilie Tremblay, server), emp-jf (Jean-François Côté, cook),
+          emp-priya (Priya Nair, manager), emp-lucas (Lucas Martin, dishwasher)
+        - emp-emilie: 5 shifts of 8.5 h, Mon Nov 30 to Fri Dec 4, 2026, 10:00-18:30 (42.5 h that week)
+        - emp-lucas: overnight shift Sat Dec 5 22:00 to Sun Dec 6 03:00 (5 h)
+        - emp-priya: shift sh-p1, Tue Dec 1 08:00-16:00 (8 h)
+        - emp-jf: shift across the DST change, Oct 31 22:00 EDT to Nov 1 06:00 EST, 2026 (9 h)
+      responses:
+        '201':
+          description: Restaurant created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name]
+                properties:
+                  id: { type: string, example: r-3f1c2a4e-8b7d-4c2e-9a1b-0f6e5d4c3b2a }
+                  name: { type: string, example: Café Saint-Henri }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/restaurants/{restaurantId}:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      tags: [restaurants]
+      summary: Get a restaurant
+      responses:
+        '200':
+          description: The restaurant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Restaurant'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/restaurants/{restaurantId}/employees:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      tags: [restaurants]
+      summary: List employees
+      responses:
+        '200':
+          description: All employees of the restaurant
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Employee'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/restaurants/{restaurantId}/shifts:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      tags: [shifts]
+      summary: List shifts, sorted by start time
+      parameters:
+        - name: weekStart
+          in: query
+          required: false
+          description: Monday of the week (YYYY-MM-DD). Omit to list all shifts.
+          schema: { type: string, format: date, example: '2026-11-30' }
+      responses:
+        '200':
+          description: Shifts sorted by start time, ascending
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Shift'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [shifts]
+      summary: Create a shift
+      description: |
+        Validation order:
+        1. Body must be valid JSON (400)
+        2. employeeId, start and end are required strings (400)
+        3. start and end must be ISO 8601 with a timezone offset, e.g. 2026-12-03T09:00:00-05:00 (400)
+        4. employeeId must exist in this restaurant (422)
+        5. role, if given, must be a known role (422)
+        6. end must be after start (422)
+        7. duration must not exceed 16 hours (422)
+        8. must not overlap another shift of the same employee (409)
+        A rejected request does not change any data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewShift'
+            example:
+              employeeId: emp-priya
+              start: '2026-12-03T09:00:00-05:00'
+              end: '2026-12-03T17:00:00-05:00'
+      responses:
+        '201':
+          description: Shift created. If role is omitted, the employee's role is used.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Shift'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Overlaps an existing shift of the same employee. The message names the conflicting shift id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: { error: 'Overlaps shift sh-e1' }
+        '422':
+          description: Business rule violated (unknown employee or role, end not after start, longer than 16 h)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: { error: 'Shift cannot exceed 16 hours' }
+
+  /api/restaurants/{restaurantId}/shifts/{shiftId}:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+      - name: shiftId
+        in: path
+        required: true
+        schema: { type: string, example: sh-p1 }
+    delete:
+      tags: [shifts]
+      summary: Delete a shift
+      responses:
+        '204':
+          description: Deleted, no body
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/restaurants/{restaurantId}/payroll:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      tags: [payroll]
+      summary: Weekly hours per employee, split into regular and overtime
+      description: |
+        One line per employee, including employees with no hours (all zeros).
+        totalHours = regularHours + overtimeHours, regularHours <= 40.
+        Values are rounded to 2 decimals.
+      parameters:
+        - name: weekStart
+          in: query
+          required: true
+          description: Monday of the week (YYYY-MM-DD)
+          schema: { type: string, format: date, example: '2026-11-30' }
+      responses:
+        '200':
+          description: Payroll for the week
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [weekStart, lines]
+                properties:
+                  weekStart: { type: string, format: date }
+                  lines:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PayrollLine'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  parameters:
+    RestaurantId:
+      name: restaurantId
+      in: path
+      required: true
+      description: Use `demo` for the shared demo data, or an id from POST /api/test/restaurants
+      schema: { type: string, example: demo }
+
+  headers:
+    AppVersion:
+      description: Build version (git tag or commit SHA)
+      schema: { type: string, example: v0.1.0 }
+
+  responses:
+    BadRequest:
+      description: Malformed request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Restaurant or resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+
+    Health:
+      type: object
+      required: [status, env, version]
+      properties:
+        status: { type: string, enum: [ok] }
+        env: { type: string, example: local, description: 'local | ci | pr | staging | prod' }
+        version: { type: string, example: v0.1.0 }
+
+    Role:
+      type: string
+      enum: [server, cook, manager, dishwasher]
+
+    Restaurant:
+      type: object
+      required: [id, name, timezone]
+      properties:
+        id: { type: string }
+        name: { type: string, example: Café Saint-Henri }
+        timezone: { type: string, example: America/Montreal }
+
+    Employee:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: { type: string, example: emp-emilie }
+        name: { type: string, example: Émilie Tremblay }
+        role: { $ref: '#/components/schemas/Role' }
+
+    NewShift:
+      type: object
+      required: [employeeId, start, end]
+      properties:
+        employeeId: { type: string }
+        start: { type: string, format: date-time, description: ISO 8601 with offset }
+        end: { type: string, format: date-time, description: ISO 8601 with offset }
+        role: { $ref: '#/components/schemas/Role' }
+
+    Shift:
+      type: object
+      required: [id, employeeId, role, start, end]
+      properties:
+        id: { type: string, example: sh-0c9d7e2a-1b3f-4a5c-8d6e-7f8a9b0c1d2e }
+        employeeId: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+
+    PayrollLine:
+      type: object
+      required: [employeeId, name, totalHours, regularHours, overtimeHours]
+      properties:
+        employeeId: { type: string }
+        name: { type: string }
+        totalHours: { type: number, example: 42.5 }
+        regularHours: { type: number, example: 40 }
+        overtimeHours: { type: number, example: 2.5 }
