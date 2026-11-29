@@ -88,12 +88,3 @@ tests/pages/          the page object for the schedule page
 .github/workflows/    CI and the per-PR deployments
 ```
 
-## What it doesn't do (yet)
-
-I want to be upfront about where this stops being realistic.
-
-- Data is kept in memory. That's fine for a demo, but it's why the app is limited to one running copy. A real setup needs a proper database for each environment.
-- With a real database there's a trap. A per-PR copy runs the new code, but it talks to whatever database its settings point at. It has to be pointed at a test database, or PR tests end up writing to production data.
-- The endpoint that creates test restaurants is turned off in production by a setting. If that setting were wrong, it would be exposed. In a real project I'd probably seed a test database directly instead.
-
-If I kept going, I'd add a real database per environment, contract tests for things like POS and payroll integrations, a full regression run every night, and a step that promotes a tested version to production and can roll it back in seconds.
