@@ -4,9 +4,6 @@ I built this to show how I'd set up QA for a product like a restaurant schedulin
 
 The app itself is simple. A manager can add and delete shifts, and the app adds up each person's weekly hours and overtime. It works in French and English. I kept it small on purpose, but I made sure it has the kind of logic that breaks in real life: time zones, daylight saving, shifts that run past midnight, overtime at 40 hours. The app is really just something to test. The testing setup is what I care about here.
 
-You can try it here (the data lives in memory, so it resets now and then):
-https://small-resto-scheduling-149716963742.northamerica-northeast1.run.app/?lang=en
-
 ## How I built it
 
 I used AI a lot for app generation + GCP learning + playwright test generation (ui + api) + partly for this readme
@@ -65,13 +62,6 @@ A few other useful commands:
 - `npx playwright test --ui` opens Playwright's interactive mode
 
 The same tests can run against any deployed copy. Just set `BASE_URL` to its address.
-
-## Run the tests against the live app
-No build needed. The tests point at the deployed app on Google Cloud:
-
-    npm install
-    npx playwright install chromium
-    BASE_URL=https://small-resto-scheduling-149716963742.northamerica-northeast1.run.app npx playwright test --project=api --project=e2e-chromium
 
 ## Where things are
 
